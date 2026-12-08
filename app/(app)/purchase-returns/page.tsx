@@ -38,7 +38,7 @@ export default async function PurchaseReturnsPage({ searchParams }: PageProps<'/
     <div>
       <PageHeader
         title="Purchase Returns"
-        description="Goods returned against an original GRN, full or partial. The original purchase is kept unchanged; the return is recorded on its own date, with an optional cheque cancellation and cash payment."
+        description="Goods returned against a GRN."
       />
 
       <section className={`${card} mb-6 p-5`}>

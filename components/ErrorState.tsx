@@ -22,8 +22,7 @@ export default function ErrorState({ error, retry }: ErrorStateProps) {
         </div>
         <h1 className="text-xl font-semibold text-fg">Couldn&apos;t load this page</h1>
         <p className="mt-2 text-sm text-muted">
-          The system couldn&apos;t reach the database. This is usually a brief internet connection problem — nothing has been lost.
-          Check your connection and try again.
+          Couldn&apos;t reach the database. Check your connection and try again.
         </p>
         <button
           type="button"

@@ -18,10 +18,7 @@ export default async function ReportsPage() {
   await requireUser();
   return (
     <div>
-      <PageHeader
-        title="Reports"
-        description="Every report can be previewed on screen, exported to PDF or Excel, and printed."
-      />
+      <PageHeader title="Reports" />
       <div className="space-y-8">
         {GROUPS.map(({ group, title, icon: Icon, tone }) => (
           <section key={group}>
@@ -42,11 +39,6 @@ export default async function ReportsPage() {
             </div>
           </section>
         ))}
-        <p className="text-sm text-muted">
-          The customer and creditor cheque registers can also be exported with their current search and filters from the{' '}
-          <Link href="/receivables" className="text-brand hover:underline">Customer Cheques</Link> and{' '}
-          <Link href="/payables" className="text-brand hover:underline">Creditor Cheques</Link> pages.
-        </p>
       </div>
     </div>
   );

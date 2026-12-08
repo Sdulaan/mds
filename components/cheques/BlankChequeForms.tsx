@@ -52,7 +52,6 @@ export function RecordBlankCheque({ creditors, freeNumbers, banks }: RecordProps
     <form ref={formRef} onSubmit={onSubmit} className={`${card} space-y-4 p-5`}>
       <div>
         <h2 className="text-base font-semibold text-fg">Record a blank cheque</h2>
-        <p className="mt-0.5 text-xs text-muted">A signed cheque given to a creditor before its date and amount are known.</p>
       </div>
       <Message state={state} />
       <input type="hidden" name="entity_id" value={match?.id ?? ''} />
@@ -105,7 +104,7 @@ export function GenerateNumbers({ banks }: { banks: string[] }) {
       <div>
         <h2 className="text-base font-semibold text-fg">Generate cheque numbers</h2>
         <p className="mt-0.5 text-xs text-muted">
-          Register a whole cheque book at once, in ascending order, keeping the leading zeros. They become selectable when adding a creditor cheque.
+          Keep the leading zeros.
         </p>
       </div>
       <Message state={state} />

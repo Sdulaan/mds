@@ -32,6 +32,16 @@ export const creditedOn = (a = 't') =>
   `(CASE WHEN ${a}.cleared_date IS NOT NULL AND ${a}.deposited_date IS NOT NULL AND ${a}.deposited_date < date_trunc('month', ${a}.cleared_date)
      THEN (date_trunc('month', ${a}.deposited_date) + INTERVAL '1 month' - INTERVAL '1 day')::date ELSE ${a}.cleared_date END)`;
 
+/**
+ * The date a returned customer cheque stops counting as "in hand", by the same rule as creditedOn:
+ * a cheque deposited in November and returned in December is out of hand at the end of November
+ * (it was with the bank), while the return itself is reported on its real date, in December.
+ * `null` while not returned.
+ */
+export const outOfHandOnReturn = (a = 't') =>
+  `(CASE WHEN ${a}.returned_date IS NOT NULL AND ${a}.deposited_date IS NOT NULL AND ${a}.deposited_date < date_trunc('month', ${a}.returned_date)
+     THEN (date_trunc('month', ${a}.deposited_date) + INTERVAL '1 month' - INTERVAL '1 day')::date ELSE ${a}.returned_date END)`;
+
 const STATUS_DATE_COLUMN: Partial<Record<ChequeStatus, string>> = {
   DEPOSITED: 't.deposited_date',
   CREDITED: creditedOn('t'),

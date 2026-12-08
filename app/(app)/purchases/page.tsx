@@ -41,7 +41,7 @@ export default async function PurchasesPage({ searchParams }: PageProps<'/purcha
     <div>
       <PageHeader
         title="Purchases (GRN)"
-        description="Goods received from creditors. Used with issued cheques to build the monthly creditor payables report."
+        description="Goods received from creditors (GRNs)."
       />
 
       <section className={`${card} mb-6 p-5`}>

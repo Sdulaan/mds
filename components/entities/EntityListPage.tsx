@@ -24,8 +24,8 @@ export default async function EntityListPage({ type, searchParams }: { type: Ent
         title={labels.many}
         description={
           type === 'CUSTOMER'
-            ? 'Customer (debtor) profiles for received cheques.'
-            : 'Creditor profiles for issued cheques and purchases.'
+            ? 'Customers who pay by cheque.'
+            : 'Suppliers paid by cheque or cash.'
         }
         actions={
           <Link href={`${base}/new`} className={btnPrimary}>

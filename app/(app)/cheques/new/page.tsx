@@ -46,7 +46,7 @@ export default async function NewChequePage({ searchParams }: PageProps<'/cheque
       </Link>
       <PageHeader
         title="Add Cheque"
-        description={type === 'CREDIT' ? 'Record a cheque received from a customer. It starts as In Hand.' : 'Record a cheque issued to a creditor. It starts as Pending.'}
+        description={type === 'CREDIT' ? 'Cheque received from a customer.' : 'Cheque issued to a creditor.'}
       />
       <div className="mb-4 inline-flex rounded-lg bg-surface-2 p-1">
         {tab('CREDIT', 'Customer cheque (received)')}

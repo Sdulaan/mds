@@ -35,7 +35,7 @@ export default function BackupPanel() {
       <section className={`${card} p-5`}>
         <h2 className="mb-1 text-base font-semibold text-fg">Manual backup</h2>
         <p className="mb-4 text-sm text-muted">
-          Download everything — customers, creditors, cheques, purchases, users (without passwords) and the activity log — as one file. Keep it somewhere safe.
+          All data in one file (passwords excluded).
         </p>
         <a href="/api/backup" download className={btnPrimary}>
           <Download className="h-4 w-4" /> Download backup
@@ -45,7 +45,7 @@ export default function BackupPanel() {
       <section className={`${card} p-5`}>
         <h2 className="mb-1 text-base font-semibold text-fg">Restore</h2>
         <p className="mb-4 text-sm text-muted">
-          Replaces <strong className="text-fg">all</strong> customers, creditors, cheques and purchases with the contents of a backup file. User accounts are kept. This is recorded in the activity log.
+          Replaces <strong className="text-fg">all</strong> data with the backup file. User accounts are kept.
         </p>
         <div className="space-y-3">
           <div>

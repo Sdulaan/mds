@@ -70,7 +70,7 @@ export default function EntityForm({ type, entity, readOnly = false }: EntityFor
                 placeholder="0.00"
                 className={cn(input, 'tabular-nums')}
               />
-              <p className="mt-1 text-xs text-subtle">Amount owed before the first purchase recorded here. Used by the payables report.</p>
+              <p className="mt-1 text-xs text-subtle">Amount owed before the first recorded purchase.</p>
             </div>
           )}
         </div>

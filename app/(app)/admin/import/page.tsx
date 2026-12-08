@@ -9,7 +9,7 @@ export default async function ImportPage() {
   await requireAdmin();
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Import Excel" description="Bring existing cheques in from the monthly Credit / Debit cheque workbooks." />
+      <PageHeader title="Import Excel" description="Import the monthly cheque workbooks." />
       <ImportWizard />
     </div>
   );

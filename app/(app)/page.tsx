@@ -149,7 +149,7 @@ async function DashboardContent() {
         </div>
         <section className={`${card} mt-4 p-5`}>
           <h3 className="text-base font-semibold text-fg">Uncleared cheques by creditor</h3>
-          <p className="mb-4 text-xs text-muted">Creditors ranked by uncleared cheque value — top 10 shown, use “Show all” for the full list</p>
+          <p className="mb-4 text-xs text-muted">Top 10 by uncleared value</p>
           <RankedBars data={p.topCreditors} barClass="bg-debit" />
         </section>
       </section>

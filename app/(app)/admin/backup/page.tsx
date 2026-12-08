@@ -10,7 +10,7 @@ export default async function BackupPage() {
   await requireAdmin();
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Backup & Restore" description="Protect the data with manual backups; automatic daily backups run separately." />
+      <PageHeader title="Backup & Restore" description="Download or restore a full backup." />
       <BackupPanel />
       <section className={`${card} mt-6 p-5 text-sm text-muted`}>
         <h2 className="mb-2 text-base font-semibold text-fg">Automatic daily backups</h2>

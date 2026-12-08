@@ -85,8 +85,7 @@ export default function ImportWizard() {
           </button>
         </div>
         <p className="mt-3 text-xs text-muted">
-          Reads the monthly cheque workbooks (one sheet per month, &ldquo;Chq No&rdquo; header row, dates on the first row of each day).
-          Summary and dashboard sheets are skipped. Nothing is saved until you confirm. Re-importing the same file is safe — cheques already in the system are skipped.
+          Nothing is saved until you confirm. Existing cheques are skipped.
         </p>
       </section>
 
@@ -129,8 +128,7 @@ export default function ImportWizard() {
                 ))}
               </ul>
               <p className="mt-2 text-xs text-subtle">
-                &ldquo;Returned&rdquo; and &ldquo;Cancelled&rdquo; come from the Remarks column; &ldquo;Not Deposited&rdquo; rows import as In Hand.
-                Status dates aren&apos;t in the sheets, so the cheque date is used.
+                Status dates default to the cheque date.
               </p>
             </div>
             <div>

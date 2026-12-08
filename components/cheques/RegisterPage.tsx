@@ -19,13 +19,13 @@ import { ENTITY_LABEL, ENTITY_TYPE_FOR, type ChequeFilters, type TransactionType
 const CONFIG: Record<TransactionType, { title: string; description: string; path: string; slug: string }> = {
   CREDIT: {
     title: 'Customer Cheques',
-    description: 'Cheques received from customers — tick Deposited, then Credited (or Returned).',
+    description: 'Cheques received from customers.',
     path: '/receivables',
     slug: 'customer-cheques',
   },
   DEBIT: {
     title: 'Creditor Cheques',
-    description: 'Uncleared cheque register — cheques issued to creditors. Tick Cleared or Cancelled.',
+    description: 'Cheques issued to creditors.',
     path: '/payables',
     slug: 'creditor-cheques',
   },

@@ -1,9 +1,11 @@
 import 'server-only';
 import { query } from '@/lib/db';
-import { CHEQUE_COLUMNS, CHEQUE_JOINS, chequeOrderBy, chequeWhere, creditedOn } from '@/lib/data/cheques';
+import { CHEQUE_COLUMNS, CHEQUE_JOINS, chequeOrderBy, chequeWhere, creditedOn, outOfHandOnReturn } from '@/lib/data/cheques';
 
 /** When a customer cheque counts as credited (see creditedOn). */
 const CREDITED_ON = creditedOn('t');
+/** When a returned customer cheque stops counting as in hand (see outOfHandOnReturn). */
+const RETURNED_OUT_ON = outOfHandOnReturn('t');
 import { addMonths, currentMonthKey, formatDate, monthEnd, monthLabel, todayKey } from '@/lib/dates';
 import { buildFilterLabel, parseChequeFilters } from '@/lib/filters';
 import { formatAmount } from '@/lib/format';
@@ -174,7 +176,7 @@ async function dailyPendingSummary(type: TransactionType, p: ReportParams, label
   const { start, end, label } = summaryPeriod(p);
   const params: unknown[] = [start, end];
   const pending = type === 'CREDIT'
-    ? `(${CREDITED_ON} IS NULL OR ${CREDITED_ON} > $2::date) AND (t.returned_date IS NULL OR t.returned_date > $2::date)`
+    ? `(${CREDITED_ON} IS NULL OR ${CREDITED_ON} > $2::date) AND (${RETURNED_OUT_ON} IS NULL OR ${RETURNED_OUT_ON} > $2::date)`
     : `(t.cleared_date IS NULL OR t.cleared_date > $2::date) AND (t.cancelled_date IS NULL OR t.cancelled_date > $2::date)`;
   const extra = standardConditions({ entityIds: p.entityIds, bank: p.bank }, 't.cheque_date', params);
   const rows = await query(
@@ -253,14 +255,14 @@ function pendingPayableAsOf(p: ReportParams, params: unknown[]): string {
  * Customer cheques still in hand or deposited at the report's "to" date: not credited or returned
  * by then. A cheque received in March and credited in September stays pending in a March report,
  * but one deposited in March and credited in early April (a month-end bank delay) counts as
- * credited in March (see creditedOn).
+ * credited in March (see creditedOn). Returns follow the same rule (see outOfHandOnReturn).
  * Without a "to" date this is simply the current status.
  */
 function pendingReceivableAsOf(p: ReportParams, params: unknown[]): string {
   if (!p.to) return PENDING_RECEIVABLE;
   params.push(p.to);
   const d = `$${params.length}::date`;
-  return `((${CREDITED_ON} IS NULL OR ${CREDITED_ON} > ${d}) AND (t.returned_date IS NULL OR t.returned_date > ${d}))`;
+  return `((${CREDITED_ON} IS NULL OR ${CREDITED_ON} > ${d}) AND (${RETURNED_OUT_ON} IS NULL OR ${RETURNED_OUT_ON} > ${d}))`;
 }
 
 /** JS twin of creditedOn: the month (as a date) a credited customer cheque counts in. */
@@ -295,7 +297,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'cheques-in-hand',
     title: 'Cheques in Hand by Customer',
     group: 'Receivables',
-    description: 'Customer cheques not credited or returned by the end of the selected period (or today), grouped by customer with cheque dates, numbers and monthly totals.',
+    description: 'Pending customer cheques, by customer.',
     params: ['entity', 'dateRange', 'bank'],
     entityType: 'CUSTOMER',
     dateLabel: 'Cheque date',
@@ -315,7 +317,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'credited-cheques',
     title: 'Credited Cheques by Customer',
     group: 'Receivables',
-    description: 'Customer cheques credited to the bank, grouped by customer with cheque dates, numbers and monthly totals.',
+    description: 'Credited customer cheques, by customer.',
     params: ['dateRange', 'entity', 'bank'],
     entityType: 'CUSTOMER',
     dateLabel: 'Credited date',
@@ -344,7 +346,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'returned-cheques',
     title: 'Returned Cheques by Month',
     group: 'Receivables',
-    description: 'Bounced or returned customer cheques for each month, subtotalled by customer.',
+    description: 'Returned customer cheques, by month.',
     params: ['dateRange', 'entity'],
     entityType: 'CUSTOMER',
     dateLabel: 'Returned date',
@@ -370,7 +372,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'in-hand-summary',
     title: 'Cheques in Hand by Date',
     group: 'Receivables',
-    description: 'Customer cheques not credited or returned by the end of the selected period (or today), totalled by cheque date and by month.',
+    description: 'Pending customer cheques, by cheque date.',
     params: ['dateRange', 'entity'],
     entityType: 'CUSTOMER',
     dateLabel: 'Cheque date',
@@ -410,7 +412,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'monthly-received',
     title: 'Cheques Received by Month',
     group: 'Receivables',
-    description: 'Number and value of customer cheques for each month, with the amounts credited, returned and still pending at the end of that month.',
+    description: 'Received, credited, returned and pending, by month.',
     params: ['dateRange', 'entity'],
     entityType: 'CUSTOMER',
     dateLabel: 'Cheque date',
@@ -420,9 +422,9 @@ export const REPORTS: ReportDefinition[] = [
       const conditions = standardConditions(p, 't.cheque_date', params);
       const rows = await query(
         `SELECT TO_CHAR(t.cheque_date, 'YYYY-MM') AS month, COUNT(*)::int AS count, SUM(t.amount) AS amount,
-                COALESCE(SUM(t.amount) FILTER (WHERE ${CREDITED_ON} <= ${MONTH_END} AND (t.returned_date IS NULL OR t.returned_date > ${MONTH_END})), 0) AS credited,
-                COALESCE(SUM(t.amount) FILTER (WHERE t.returned_date <= ${MONTH_END}), 0) AS returned,
-                COALESCE(SUM(t.amount) FILTER (WHERE (${CREDITED_ON} IS NULL OR ${CREDITED_ON} > ${MONTH_END}) AND (t.returned_date IS NULL OR t.returned_date > ${MONTH_END})), 0) AS pending
+                COALESCE(SUM(t.amount) FILTER (WHERE ${CREDITED_ON} <= ${MONTH_END} AND (${RETURNED_OUT_ON} IS NULL OR ${RETURNED_OUT_ON} > ${MONTH_END})), 0) AS credited,
+                COALESCE(SUM(t.amount) FILTER (WHERE ${RETURNED_OUT_ON} <= ${MONTH_END}), 0) AS returned,
+                COALESCE(SUM(t.amount) FILTER (WHERE (${CREDITED_ON} IS NULL OR ${CREDITED_ON} > ${MONTH_END}) AND (${RETURNED_OUT_ON} IS NULL OR ${RETURNED_OUT_ON} > ${MONTH_END})), 0) AS pending
          FROM transactions t WHERE t.transaction_type = 'CREDIT' ${conditions.length ? `AND ${conditions.join(' AND ')}` : ''}
          GROUP BY 1 ORDER BY 1`,
         params
@@ -453,7 +455,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'creditor-outstanding',
     title: 'Uncleared Cheques',
     group: 'Payables',
-    description: 'Full list of cheques issued to creditors that were not cleared by the end of the selected period (or today), with GRN numbers.',
+    description: 'Uncleared creditor cheques, with GRNs.',
     params: ['entity', 'dateRange', 'bank'],
     entityType: 'VENDOR',
     dateLabel: 'Cheque date',
@@ -480,7 +482,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'creditor-uncleared',
     title: 'Uncleared Cheques by Creditor',
     group: 'Payables',
-    description: 'Cheques not cleared by the end of the selected period (or today), grouped by creditor, with the number and amount of uncleared cheques for each.',
+    description: 'Uncleared cheques, by creditor.',
     params: ['entity', 'dateRange', 'bank'],
     entityType: 'VENDOR',
     dateLabel: 'Cheque date',
@@ -510,7 +512,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'creditor-cleared',
     title: 'Cleared Cheques by Creditor',
     group: 'Payables',
-    description: 'Cheques cleared by the bank, grouped by creditor with cleared dates and a monthly summary.',
+    description: 'Cleared cheques, by creditor.',
     params: ['dateRange', 'entity', 'bank'],
     entityType: 'VENDOR',
     dateLabel: 'Cleared date',
@@ -546,7 +548,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'cancelled-cheques',
     title: 'Cancelled Cheques',
     group: 'Payables',
-    description: 'Cheques cancelled after issue, with cancellation dates.',
+    description: 'Cancelled creditor cheques.',
     params: ['dateRange', 'entity', 'bank'],
     entityType: 'VENDOR',
     dateLabel: 'Cancellation date',
@@ -601,7 +603,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'creditor-payables',
     title: 'Creditor Payables',
     group: 'Payables',
-    description: 'Opening balance, purchases (GRNs, at their original amounts), purchase returns, payments (cheques cleared and cash payments) and outstanding balance for each creditor, for a month, quarter, year or date range, plus cheques issued but not yet cleared.',
+    description: 'Opening balance, purchases, payments and balance per creditor.',
     params: ['periodOrRange', 'entity'],
     entityType: 'VENDOR',
     defaults: () => ({ period: 'month', month: currentMonthKey() }),
@@ -684,7 +686,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'monthly-outstanding',
     title: 'Uncleared Cheques by Month',
     group: 'Payables',
-    description: 'Number and value of creditor cheques issued in each month that were still uncleared at the end of that month.',
+    description: 'Uncleared creditor cheques, by month.',
     params: ['dateRange', 'entity', 'bank'],
     entityType: 'VENDOR',
     dateLabel: 'Cheque date',
@@ -697,7 +699,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'monthly-cleared',
     title: 'Cleared Cheques by Month',
     group: 'Payables',
-    description: 'Number and value of creditor cheques cleared in each month.',
+    description: 'Cleared creditor cheques, by month.',
     params: ['dateRange', 'entity', 'bank'],
     entityType: 'VENDOR',
     dateLabel: 'Cleared date',
@@ -711,7 +713,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'monthly-cancelled',
     title: 'Cancelled Cheques by Month',
     group: 'Payables',
-    description: 'Number and value of creditor cheques cancelled in each month.',
+    description: 'Cancelled creditor cheques, by month.',
     params: ['dateRange', 'entity', 'bank'],
     entityType: 'VENDOR',
     dateLabel: 'Cancellation date',
@@ -727,7 +729,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'in-hand-daily',
     title: 'Cheques in Hand — Daily Summary',
     group: 'Summary',
-    description: 'Every date of the chosen month or date range in order, with the number and value of customer cheques still in hand or deposited at the end of the period (0 on days with none).',
+    description: 'Customer cheques in hand, day by day.',
     params: ['monthOrRange', 'entity'],
     entityType: 'CUSTOMER',
     defaults: () => ({ mode: 'month', month: currentMonthKey() }),
@@ -739,7 +741,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'uncleared-daily',
     title: 'Uncleared Cheques — Daily Summary',
     group: 'Summary',
-    description: 'Every date of the chosen month or date range in order, with the number and value of creditor cheques still uncleared at the end of the period (0 on days with none).',
+    description: 'Uncleared creditor cheques, day by day.',
     params: ['monthOrRange', 'entity', 'bank'],
     entityType: 'VENDOR',
     defaults: () => ({ mode: 'month', month: currentMonthKey() }),
@@ -751,7 +753,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'payables-summary',
     title: 'Creditor Payables Summary',
     group: 'Summary',
-    description: 'Each creditor with their outstanding balance at the end of the chosen month or date range (opening balance + purchases − purchase returns − cleared cheques − cash payments), with a total.',
+    description: 'Outstanding balance per creditor.',
     params: ['monthOrRange', 'entity'],
     entityType: 'VENDOR',
     defaults: () => ({ mode: 'month', month: currentMonthKey() }),
@@ -808,7 +810,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'creditor-payment-summary',
     title: 'Creditor Payment Summary',
     group: 'Summary',
-    description: 'Every GRN (purchase) dated in the chosen month or date range, with its invoice amount, purchase returns, and the payments made against it: cheques (including replacement cheques issued after a cancellation) and cash payments. GRNs with no payment yet are listed too, followed by cash payments in the period that are not against a GRN.',
+    description: 'Each GRN with its returns and payments.',
     params: ['monthOrRange', 'entity'],
     entityType: 'VENDOR',
     defaults: () => ({ mode: 'month', month: currentMonthKey() }),
@@ -920,7 +922,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'purchase-return-summary',
     title: 'Purchase Return Summary',
     group: 'Summary',
-    description: 'Every purchase return recorded in the chosen month or date range, with the original GRN and purchase amount, the amount returned, the payable amount remaining on the GRN, and how the GRN was paid (cash / cheque).',
+    description: 'Purchase returns, with the GRN balance left.',
     params: ['monthOrRange', 'entity'],
     entityType: 'VENDOR',
     defaults: () => ({ mode: 'month', month: currentMonthKey() }),
@@ -991,7 +993,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'bank-reconciliation-statement',
     title: 'Bank Reconciliation Statement',
     group: 'Summary',
-    description: 'Reconciles the cash book with the bank statement at the end of the period: creditor cheques issued but not yet cleared, customer cheques deposited but not yet credited, and the cheques credited, returned, cleared and cancelled in the period, with the returned and cancelled cheques listed.',
+    description: 'Cash book vs bank statement at period end.',
     params: ['monthOrRange', 'bookBalance'],
     defaults: () => ({ mode: 'month', month: currentMonthKey() }),
     async build(p) {
@@ -1123,7 +1125,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'blank-cheques',
     title: 'Blank Cheques by Creditor',
     group: 'Payables',
-    description: 'Blank cheques given to creditors that have not yet been assigned a cheque date and amount, with the cheque number issued to each creditor.',
+    description: 'Blank cheques given to creditors.',
     params: ['entity'],
     entityType: 'VENDOR',
     async build(p) {

@@ -286,7 +286,7 @@ export default function ChequeForm({
           <fieldset className="rounded-lg border border-line p-4">
             <legend className="px-1 text-sm font-medium text-fg">Status dates</legend>
             <p className="mb-3 text-xs text-muted">
-              Filled automatically when the status checkboxes are ticked. Adjust only to correct a date; clear a date to undo that step.
+              Set by the status ticks. Clear a date to undo that step.
             </p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               {type === 'CREDIT' ? (

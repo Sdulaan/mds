@@ -32,7 +32,7 @@ export default function MergeEntity({ sourceId, sourceName, options, basePath }:
 
   return (
     <div className="space-y-2">
-      <p className="text-xs text-muted">Duplicate record? Merge it into the correct one. All its cheques and purchases move across.</p>
+      <p className="text-xs text-muted">Moves all its cheques and purchases into another record.</p>
       <div className="flex gap-2">
         <select value={target} onChange={(e) => setTarget(e.target.value)} className={cn(input, 'py-2')} aria-label="Merge into">
           <option value="">Merge into…</option>

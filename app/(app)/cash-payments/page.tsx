@@ -38,7 +38,7 @@ export default async function CashPaymentsPage({ searchParams }: PageProps<'/cas
     <div>
       <PageHeader
         title="Cash Payments"
-        description="Cash paid to creditors, including On Approval creditors. Cash payments count as payments in the creditor payables and payment summary reports."
+        description="Cash paid to creditors."
       />
 
       <section className={`${card} mb-6 p-5`}>

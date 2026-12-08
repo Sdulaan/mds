@@ -97,7 +97,6 @@ export default async function PurchasePage({ params }: PageProps<'/purchases/[id
           {(returns.length > 0 || cash.length > 0) && (
             <section className={`${card} p-5`}>
               <h2 className="mb-3 text-base font-semibold text-fg">Returns and cash payments</h2>
-              <p className="mb-3 text-xs text-subtle">The original purchase above is kept as entered; returns and cash payments are separate entries on their own dates.</p>
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-muted">

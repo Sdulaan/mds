@@ -51,7 +51,7 @@ export default async function ActivityPage({ searchParams }: PageProps<'/admin/a
 
   return (
     <div>
-      <PageHeader title="Activity Log" description="Who did what, and when — every change, status update, import, export and sign-in." />
+      <PageHeader title="Activity Log" description="Who did what, and when." />
 
       <form className={`${card} mb-5 flex flex-wrap items-end gap-3 p-4`}>
         <SortInputs sort={parsed} />

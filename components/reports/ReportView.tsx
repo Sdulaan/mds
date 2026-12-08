@@ -57,7 +57,7 @@ export default function ReportView({ report, sort, sortHref, resetHref }: Report
 
       {resetHref && !empty && (
         <p className="flex items-center justify-end gap-2 text-xs text-muted">
-          Sorted by {report.sections.flatMap((s) => s.columns).find((c) => c.key === sort.sort)?.label ?? sort.sort}, {sort.dir === 'asc' ? 'ascending' : 'descending'} — subtotals and totals stay in place.
+          Sorted by {report.sections.flatMap((s) => s.columns).find((c) => c.key === sort.sort)?.label ?? sort.sort}, {sort.dir === 'asc' ? 'ascending' : 'descending'}.
           <Link href={resetHref} scroll={false} className="inline-flex items-center gap-1 font-medium text-brand hover:underline">
             <RotateCcw className="h-3 w-3" /> Default order
           </Link>

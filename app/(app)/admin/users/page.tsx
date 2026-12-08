@@ -12,7 +12,7 @@ export default async function UsersPage() {
   const users = await getUsers();
   return (
     <div>
-      <PageHeader title="Users" description="Create accounts, set roles, reset passwords and deactivate users." />
+      <PageHeader title="Users" description="Accounts, roles and passwords." />
       <UserManager users={users} currentUserId={admin.id} />
     </div>
   );

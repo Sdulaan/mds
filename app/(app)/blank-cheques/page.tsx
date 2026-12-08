@@ -38,7 +38,7 @@ export default async function BlankChequesPage() {
     <div>
       <PageHeader
         title="Blank Cheques"
-        description="Cheques given to creditors before the date and amount are known, plus bulk cheque number generation. A cheque leaves this register once it is added under Creditor Cheques."
+        description="Signed cheques given before the date and amount are known."
         actions={<Link href="/reports/blank-cheques" className={btnSecondary}><Printer className="h-4 w-4" /> Print / Export</Link>}
       />
 
@@ -108,7 +108,7 @@ export default async function BlankChequesPage() {
           <p className={`${card} py-12 text-center text-sm text-subtle`}>No unused generated cheque numbers.</p>
         ) : (
           <>
-            <p className="mb-2 text-xs text-muted">Each cheque book holds 50 cheques. Open a book to edit or cancel a number, or delete the entire book.</p>
+            <p className="mb-2 text-xs text-muted">50 cheques per book.</p>
             <ChequeBookList books={books} canDeleteBook={isAdmin(user)} />
           </>
         )}

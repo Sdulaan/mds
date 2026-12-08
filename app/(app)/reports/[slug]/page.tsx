@@ -68,7 +68,7 @@ export default async function ReportPage({ params, searchParams }: PageProps<'/r
       <Link href="/reports" className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-fg">
         <ChevronLeft className="h-4 w-4" /> Reports
       </Link>
-      <PageHeader title={def.title} description={def.description} />
+      <PageHeader title={def.title} />
       <div className={`${card} mb-5 p-4`}>
         <ReportParamsForm def={def} params={reportParams} entities={entities} banks={banks} months={recentMonths(36, MONTHS_AHEAD)} />
       </div>
