@@ -44,11 +44,16 @@ SELECT u.id,
 FROM unlinked u
 LEFT JOIN created c ON c.entity_id = u.entity_id AND LOWER(c.grn_number) = LOWER(u.grn)`;
 
-/** SQL: amount paid on purchase `p` by cheques that aren't cancelled, other than cheque `$n`. */
-export const paidOn = (chequeParam: string) => `COALESCE((
+/**
+ * SQL: amount of purchase `p` already settled other than by cheque `$n`: cheques that aren't
+ * cancelled, cash payments, and purchase returns (goods sent back reduce what is payable).
+ */
+export const paidOn = (chequeParam: string) => `(COALESCE((
   SELECT SUM(g.amount) FROM cheque_grns g JOIN transactions t ON t.id = g.transaction_id
   WHERE g.purchase_id = p.id AND t.status <> 'CANCELLED' AND t.id <> ${chequeParam}
-), 0)`;
+), 0)
+  + COALESCE((SELECT SUM(cp.amount) FROM cash_payments cp WHERE cp.purchase_id = p.id), 0)
+  + COALESCE((SELECT SUM(r.amount) FROM purchase_returns r WHERE r.purchase_id = p.id), 0))`;
 
 const OPTION_COLUMNS = `p.id, p.entity_id, p.grn_number, p.purchase_date::text, p.amount::float AS amount`;
 

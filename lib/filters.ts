@@ -58,6 +58,21 @@ export function filtersToQuery(filters: Partial<ChequeFilters>): string {
   return params.toString();
 }
 
+/**
+ * With a status chosen, the register's month and From/To filters use the date the cheque reached
+ * that status (e.g. the returned date for Returned), not the cheque date.
+ */
+export const STATUS_DATE_LABEL: Partial<Record<ChequeStatus, string>> = {
+  DEPOSITED: 'Deposited date',
+  CREDITED: 'Credited date',
+  RETURNED: 'Returned date',
+  CLEARED: 'Cleared date',
+  CANCELLED: 'Cancelled date',
+};
+
+export const dateFilterLabel = (status?: ChequeStatus | 'ALL') =>
+  (status && status !== 'ALL' && STATUS_DATE_LABEL[status]) || 'Cheque date';
+
 export function buildFilterLabel(filters: ChequeFilters, entityName?: string): string {
   const parts: string[] = [];
   if (filters.status && filters.status !== 'ALL') parts.push(STATUS_LABEL[filters.status]);
@@ -65,6 +80,9 @@ export function buildFilterLabel(filters: ChequeFilters, entityName?: string): s
   if (filters.month) parts.push(monthLabel(filters.month));
   if (filters.from || filters.to) {
     parts.push(`${filters.from ? formatDate(filters.from) : '…'} – ${filters.to ? formatDate(filters.to) : '…'}`);
+  }
+  if ((filters.month || filters.from || filters.to) && STATUS_DATE_LABEL[filters.status as ChequeStatus]) {
+    parts.push(`by ${dateFilterLabel(filters.status).toLowerCase()}`);
   }
   if (filters.bank) parts.push(filters.bank);
   if (filters.q) parts.push(`"${filters.q}"`);

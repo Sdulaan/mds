@@ -55,14 +55,19 @@ export async function savePurchase(_prev: ActionResult, formData: FormData): Pro
     let note = '';
     if (existing) {
       const [links] = await sql`
-        SELECT COUNT(*)::int AS n, COALESCE(SUM(g.amount) FILTER (WHERE t.status <> 'CANCELLED'), 0)::float AS paid
+        SELECT COUNT(*)::int AS n,
+               COALESCE(SUM(g.amount) FILTER (WHERE t.status <> 'CANCELLED'), 0)::float
+                 + COALESCE((SELECT SUM(amount) FROM cash_payments WHERE purchase_id = ${id}), 0)::float
+                 + COALESCE((SELECT SUM(amount) FROM purchase_returns WHERE purchase_id = ${id}), 0)::float AS paid,
+               (SELECT COUNT(*) FROM cash_payments WHERE purchase_id = ${id})::int
+                 + (SELECT COUNT(*) FROM purchase_returns WHERE purchase_id = ${id})::int AS other
         FROM cheque_grns g JOIN transactions t ON t.id = g.transaction_id WHERE g.purchase_id = ${id}
       `;
-      if (links.n > 0 && entityId !== existing.entity_id) {
-        return { success: false, message: 'This GRN is already on a cheque, so its creditor cannot be changed.' };
+      if ((links.n > 0 || links.other > 0) && entityId !== existing.entity_id) {
+        return { success: false, message: 'This GRN already has cheques, cash payments or returns, so its creditor cannot be changed.' };
       }
       if (links.paid > values.amount + 0.005) {
-        note = ` Cheques already pay ${formatAmount(links.paid)} on this GRN — cancel the old cheque, then issue a new one for the correct amount.`;
+        note = ` Cheques, cash payments and returns already settle ${formatAmount(links.paid)} on this GRN — record goods sent back as a purchase return instead of lowering the GRN amount.`;
       }
     }
 
@@ -111,6 +116,13 @@ export async function deletePurchase(id: string): Promise<ActionResult> {
     WHERE g.purchase_id = ${id} AND t.status <> 'CANCELLED'`;
   if (linked?.n) {
     return { success: false, message: 'This GRN is on an active cheque, so it cannot be deleted. Cancel or delete the cheque first.' };
+  }
+  // Returns and cash payments are history against the original GRN, which must be kept.
+  const [other] = await sql`
+    SELECT (SELECT COUNT(*) FROM purchase_returns WHERE purchase_id = ${id})::int AS returns,
+           (SELECT COUNT(*) FROM cash_payments WHERE purchase_id = ${id})::int AS cash`;
+  if (other.returns || other.cash) {
+    return { success: false, message: 'This GRN has purchase returns or cash payments recorded against it, so it is kept for the history and cannot be deleted.' };
   }
 
   const [row] = await sql`

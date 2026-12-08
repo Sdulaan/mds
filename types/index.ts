@@ -109,8 +109,10 @@ export interface Purchase extends AuditColumns {
   purchase_date: string;
   amount: string | number;
   remarks: string | null;
-  /** Paid by cheques that aren't cancelled. */
+  /** Paid by cheques that aren't cancelled, and by cash payments against this GRN. */
   paid: number;
+  /** Purchase returns recorded against this GRN (the original amount is never changed). */
+  returned: number;
 }
 
 export interface AppUser {
@@ -140,8 +142,8 @@ export interface ChequeFilters {
   q?: string; // matches entity name, GRN, cheque number or amount
   status?: ChequeStatus | 'ALL';
   entityIds?: string[];
-  month?: string; // 'YYYY-MM' (cheque date)
-  from?: string; // 'YYYY-MM-DD' (cheque date)
+  month?: string; // 'YYYY-MM' (cheque date, or the status date when a status is chosen)
+  from?: string; // 'YYYY-MM-DD' (as month)
   to?: string;
   bank?: string;
   sort?: string; // one of CHEQUE_SORT_KEYS; default is newest cheque date first

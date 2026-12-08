@@ -2,6 +2,10 @@ import 'server-only';
 import { query } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
 import { addMonths, currentMonthKey, monthEnd } from '@/lib/dates';
+import { creditedOn } from '@/lib/data/cheques';
+
+// When a customer cheque counts as credited (a deposit credited after a month-end holiday counts in the deposit month).
+const CREDITED_ON = creditedOn('transactions');
 
 const num = (v: unknown) => parseFloat(String(v ?? 0)) || 0;
 
@@ -67,8 +71,8 @@ export async function getDashboard(): Promise<DashboardData> {
          COALESCE(SUM(amount) FILTER (WHERE transaction_type = 'CREDIT' AND status = 'IN_HAND' AND TO_CHAR(cheque_date, 'YYYY-MM') = $1), 0) AS in_hand,
          COUNT(*) FILTER (WHERE transaction_type = 'CREDIT' AND status = 'DEPOSITED')::int AS deposited_n,
          COALESCE(SUM(amount) FILTER (WHERE transaction_type = 'CREDIT' AND status = 'DEPOSITED'), 0) AS deposited,
-         COUNT(*) FILTER (WHERE transaction_type = 'CREDIT' AND status = 'CREDITED' AND TO_CHAR(cleared_date, 'YYYY-MM') = $1)::int AS credited_m_n,
-         COALESCE(SUM(amount) FILTER (WHERE transaction_type = 'CREDIT' AND status = 'CREDITED' AND TO_CHAR(cleared_date, 'YYYY-MM') = $1), 0) AS credited_m,
+         COUNT(*) FILTER (WHERE transaction_type = 'CREDIT' AND status = 'CREDITED' AND TO_CHAR(${CREDITED_ON}, 'YYYY-MM') = $1)::int AS credited_m_n,
+         COALESCE(SUM(amount) FILTER (WHERE transaction_type = 'CREDIT' AND status = 'CREDITED' AND TO_CHAR(${CREDITED_ON}, 'YYYY-MM') = $1), 0) AS credited_m,
          COUNT(*) FILTER (WHERE transaction_type = 'CREDIT' AND status = 'RETURNED' AND TO_CHAR(returned_date, 'YYYY-MM') = $1)::int AS returned_m_n,
          COALESCE(SUM(amount) FILTER (WHERE transaction_type = 'CREDIT' AND status = 'RETURNED' AND TO_CHAR(returned_date, 'YYYY-MM') = $1), 0) AS returned_m,
          COUNT(*) FILTER (WHERE transaction_type = 'DEBIT' AND status = 'PENDING')::int AS outstanding_n,
@@ -89,8 +93,8 @@ export async function getDashboard(): Promise<DashboardData> {
       [start, end]
     ),
     query(
-      `SELECT TO_CHAR(cleared_date, 'YYYY-MM') AS month, COUNT(*)::int AS count, SUM(amount) AS amount
-       FROM transactions WHERE transaction_type = 'CREDIT' AND status = 'CREDITED' AND cleared_date BETWEEN $1 AND $2 GROUP BY 1`,
+      `SELECT TO_CHAR(${CREDITED_ON}, 'YYYY-MM') AS month, COUNT(*)::int AS count, SUM(amount) AS amount
+       FROM transactions WHERE transaction_type = 'CREDIT' AND status = 'CREDITED' AND ${CREDITED_ON} BETWEEN $1 AND $2 GROUP BY 1`,
       [start, end]
     ),
     // Creditor cheques dated in each month that were still uncleared (not cleared or cancelled) at that month's end.
@@ -116,12 +120,14 @@ export async function getDashboard(): Promise<DashboardData> {
        WHERE t.transaction_type = 'DEBIT' AND t.status = 'PENDING'
        GROUP BY e.id, e.name ORDER BY SUM(t.amount) DESC, e.name`
     ),
-    // Creditors payable balance: opening balances + purchases − cheques cleared (a cheque is paid once it clears).
+    // Creditors payable balance: opening balances + purchases − returns − cheques cleared (paid once cleared) − cash payments.
     query(
       `SELECT
          COALESCE((SELECT SUM(opening_balance) FROM entities WHERE type = 'VENDOR'), 0)
          + COALESCE((SELECT SUM(amount) FROM purchases), 0)
-         - COALESCE((SELECT SUM(amount) FROM transactions WHERE transaction_type = 'DEBIT' AND status = 'CLEARED'), 0) AS balance`
+         - COALESCE((SELECT SUM(amount) FROM purchase_returns), 0)
+         - COALESCE((SELECT SUM(amount) FROM transactions WHERE transaction_type = 'DEBIT' AND status = 'CLEARED'), 0)
+         - COALESCE((SELECT SUM(amount) FROM cash_payments), 0) AS balance`
     ),
   ]);
 

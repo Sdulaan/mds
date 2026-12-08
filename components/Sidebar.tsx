@@ -4,8 +4,8 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  Activity, ArrowDownLeft, ArrowUpRight, Building2, ChevronDown, DatabaseBackup, FileSpreadsheet, FileText,
-  LayoutDashboard, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck, ShoppingCart, UserCog, Users, X,
+  Activity, ArrowDownLeft, ArrowUpRight, Banknote, Building2, ChevronDown, DatabaseBackup, FileSpreadsheet, FileText,
+  LayoutDashboard, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck, ShoppingCart, Undo2, UserCog, Users, X,
 } from 'lucide-react';
 import { logout } from '@/actions/authActions';
 import BrandLogo from '@/components/BrandLogo';
@@ -43,6 +43,8 @@ const GROUPS: Group[] = [
       { href: '/payables', label: 'Creditor Cheques', icon: ArrowUpRight },
       { href: '/blank-cheques', label: 'Blank Cheques', icon: FileText },
       { href: '/purchases', label: 'Purchases (GRN)', icon: ShoppingCart },
+      { href: '/purchase-returns', label: 'Purchase Returns', icon: Undo2 },
+      { href: '/cash-payments', label: 'Cash Payments', icon: Banknote },
       { href: '/creditors', label: 'Creditors', icon: Building2 },
     ],
   },

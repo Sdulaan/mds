@@ -1,6 +1,9 @@
 import 'server-only';
 import { query } from '@/lib/db';
-import { CHEQUE_COLUMNS, CHEQUE_JOINS, chequeOrderBy, chequeWhere } from '@/lib/data/cheques';
+import { CHEQUE_COLUMNS, CHEQUE_JOINS, chequeOrderBy, chequeWhere, creditedOn } from '@/lib/data/cheques';
+
+/** When a customer cheque counts as credited (see creditedOn). */
+const CREDITED_ON = creditedOn('t');
 import { addMonths, currentMonthKey, formatDate, monthEnd, monthLabel, todayKey } from '@/lib/dates';
 import { buildFilterLabel, parseChequeFilters } from '@/lib/filters';
 import { formatAmount } from '@/lib/format';
@@ -75,13 +78,14 @@ function entitySections(
   columns: Column[],
   toCells: (c: TransactionWithEntity) => Row['cells'],
   monthKey: 'cheque_date' | 'cleared_date' | null,
-  labelKey = columns[0].key
+  labelKey = columns[0].key,
+  monthOf: (r: TransactionWithEntity) => string | null = (r) => (monthKey ? r[monthKey] : null)
 ): Section[] {
   const sections: Section[] = [];
   for (const [, list] of groupBy(rows, (r) => r.entity_id)) {
     const out: Row[] = [];
     if (monthKey) {
-      for (const [month, monthRows] of groupBy(list, (r) => (r[monthKey] ?? '').slice(0, 7))) {
+      for (const [month, monthRows] of groupBy(list, (r) => (monthOf(r) ?? '').slice(0, 7))) {
         out.push(...monthRows.map((r) => ({ cells: toCells(r) })));
         out.push(subtotal(`${month ? monthLabel(month) : 'No date'} total (${monthRows.length})`, labelKey, 'amount', sum(monthRows, (r) => r.amount)));
       }
@@ -170,7 +174,7 @@ async function dailyPendingSummary(type: TransactionType, p: ReportParams, label
   const { start, end, label } = summaryPeriod(p);
   const params: unknown[] = [start, end];
   const pending = type === 'CREDIT'
-    ? `(t.cleared_date IS NULL OR t.cleared_date > $2::date) AND (t.returned_date IS NULL OR t.returned_date > $2::date)`
+    ? `(${CREDITED_ON} IS NULL OR ${CREDITED_ON} > $2::date) AND (t.returned_date IS NULL OR t.returned_date > $2::date)`
     : `(t.cleared_date IS NULL OR t.cleared_date > $2::date) AND (t.cancelled_date IS NULL OR t.cancelled_date > $2::date)`;
   const extra = standardConditions({ entityIds: p.entityIds, bank: p.bank }, 't.cheque_date', params);
   const rows = await query(
@@ -247,15 +251,21 @@ function pendingPayableAsOf(p: ReportParams, params: unknown[]): string {
 
 /**
  * Customer cheques still in hand or deposited at the report's "to" date: not credited or returned
- * by then. A cheque received in March and credited in September stays pending in a March report.
+ * by then. A cheque received in March and credited in September stays pending in a March report,
+ * but one deposited in March and credited in early April (a month-end bank delay) counts as
+ * credited in March (see creditedOn).
  * Without a "to" date this is simply the current status.
  */
 function pendingReceivableAsOf(p: ReportParams, params: unknown[]): string {
   if (!p.to) return PENDING_RECEIVABLE;
   params.push(p.to);
   const d = `$${params.length}::date`;
-  return `((t.cleared_date IS NULL OR t.cleared_date > ${d}) AND (t.returned_date IS NULL OR t.returned_date > ${d}))`;
+  return `((${CREDITED_ON} IS NULL OR ${CREDITED_ON} > ${d}) AND (t.returned_date IS NULL OR t.returned_date > ${d}))`;
 }
+
+/** JS twin of creditedOn: the month (as a date) a credited customer cheque counts in. */
+const creditedMonthDate = (c: TransactionWithEntity): string | null =>
+  c.cleared_date && c.deposited_date && c.deposited_date.slice(0, 7) < c.cleared_date.slice(0, 7) ? c.deposited_date : c.cleared_date;
 
 /** In hand or deposited, as it stood on `date` (today when no date). */
 const receivableStatusAt = (c: TransactionWithEntity, date?: string): ChequeStatus =>
@@ -265,6 +275,19 @@ const receivableStatusAt = (c: TransactionWithEntity, date?: string): ChequeStat
 const MONTH_END = `(date_trunc('month', t.cheque_date) + INTERVAL '1 month' - INTERVAL '1 day')::date`;
 const PENDING_AT_CHEQUE_MONTH_END =
   `(t.cleared_date IS NULL OR t.cleared_date > ${MONTH_END}) AND (t.cancelled_date IS NULL OR t.cancelled_date > ${MONTH_END})`;
+
+/**
+ * Creditor balance pieces for entity `e` and a period $1–$2. Purchases stay on their GRN date at
+ * the original amount; returns and cash payments count on their own dates.
+ */
+const OPENING_BALANCE = `(e.opening_balance
+  + COALESCE((SELECT SUM(amount) FROM purchases p WHERE p.entity_id = e.id AND p.purchase_date < $1), 0)
+  - COALESCE((SELECT SUM(r.amount) FROM purchase_returns r JOIN purchases p ON p.id = r.purchase_id WHERE p.entity_id = e.id AND r.return_date < $1), 0)
+  - COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.entity_id = e.id AND t.transaction_type = 'DEBIT' AND t.cleared_date < $1), 0)
+  - COALESCE((SELECT SUM(amount) FROM cash_payments cp WHERE cp.entity_id = e.id AND cp.payment_date < $1), 0))`;
+const RETURNS_IN_PERIOD = `COALESCE((SELECT SUM(r.amount) FROM purchase_returns r JOIN purchases p ON p.id = r.purchase_id
+  WHERE p.entity_id = e.id AND r.return_date BETWEEN $1 AND $2), 0)`;
+const CASH_IN_PERIOD = `COALESCE((SELECT SUM(amount) FROM cash_payments cp WHERE cp.entity_id = e.id AND cp.payment_date BETWEEN $1 AND $2), 0)`;
 
 export const REPORTS: ReportDefinition[] = [
   // ── Receivables (SRS 1: Cheque Management System) ──────────────────────────
@@ -299,7 +322,9 @@ export const REPORTS: ReportDefinition[] = [
     defaults: thisMonth,
     async build(p) {
       const params: unknown[] = [];
-      const rows = await fetchCheques('CREDIT', [`t.status = 'CREDITED'`, ...standardConditions(p, 't.cleared_date', params)], params, 'LOWER(e.name), t.cleared_date, t.cheque_date');
+      // Filtered and grouped by the month the cheque counts as credited in (see creditedOn), so a
+      // cheque deposited on 28 Nov and credited on 1 Dec is in November's report.
+      const rows = await fetchCheques('CREDIT', [`t.status = 'CREDITED'`, ...standardConditions(p, CREDITED_ON, params)], params, `LOWER(e.name), ${CREDITED_ON}, t.cleared_date, t.cheque_date`);
       return {
         title: this.title,
         subtitle: await describe(p, ['by credited date']),
@@ -308,7 +333,9 @@ export const REPORTS: ReportDefinition[] = [
           rows,
           [C.chequeDate, C.chequeNo, C.bank, { key: 'cleared_date', label: 'Credited Date', type: 'date' }, C.amount],
           (c) => cells(c, { cleared_date: c.cleared_date }),
-          'cleared_date'
+          'cleared_date',
+          undefined,
+          creditedMonthDate
         ),
       };
     },
@@ -393,9 +420,9 @@ export const REPORTS: ReportDefinition[] = [
       const conditions = standardConditions(p, 't.cheque_date', params);
       const rows = await query(
         `SELECT TO_CHAR(t.cheque_date, 'YYYY-MM') AS month, COUNT(*)::int AS count, SUM(t.amount) AS amount,
-                COALESCE(SUM(t.amount) FILTER (WHERE t.cleared_date <= ${MONTH_END} AND (t.returned_date IS NULL OR t.returned_date > ${MONTH_END})), 0) AS credited,
+                COALESCE(SUM(t.amount) FILTER (WHERE ${CREDITED_ON} <= ${MONTH_END} AND (t.returned_date IS NULL OR t.returned_date > ${MONTH_END})), 0) AS credited,
                 COALESCE(SUM(t.amount) FILTER (WHERE t.returned_date <= ${MONTH_END}), 0) AS returned,
-                COALESCE(SUM(t.amount) FILTER (WHERE (t.cleared_date IS NULL OR t.cleared_date > ${MONTH_END}) AND (t.returned_date IS NULL OR t.returned_date > ${MONTH_END})), 0) AS pending
+                COALESCE(SUM(t.amount) FILTER (WHERE (${CREDITED_ON} IS NULL OR ${CREDITED_ON} > ${MONTH_END}) AND (t.returned_date IS NULL OR t.returned_date > ${MONTH_END})), 0) AS pending
          FROM transactions t WHERE t.transaction_type = 'CREDIT' ${conditions.length ? `AND ${conditions.join(' AND ')}` : ''}
          GROUP BY 1 ORDER BY 1`,
         params
@@ -574,7 +601,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'creditor-payables',
     title: 'Creditor Payables',
     group: 'Payables',
-    description: 'Opening balance, purchases (GRNs), payments (cheques cleared) and outstanding balance for each creditor, for a month, quarter, year or date range, plus cheques issued but not yet cleared.',
+    description: 'Opening balance, purchases (GRNs, at their original amounts), purchase returns, payments (cheques cleared and cash payments) and outstanding balance for each creditor, for a month, quarter, year or date range, plus cheques issued but not yet cleared.',
     params: ['periodOrRange', 'entity'],
     entityType: 'VENDOR',
     defaults: () => ({ period: 'month', month: currentMonthKey() }),
@@ -590,17 +617,19 @@ export const REPORTS: ReportDefinition[] = [
 
       const params: unknown[] = [start, end];
       const entityCond = p.entityIds?.length ? (params.push(p.entityIds), `AND e.id = ANY($3::uuid[])`) : '';
-      // Payments = cheques cleared in the period: a cheque is only paid once the bank clears it, so a
-      // cheque that stays uncleared and is later cancelled never counts, and past periods never change.
+      // Payments = cheques cleared in the period plus cash paid in the period: a cheque is only paid once
+      // the bank clears it, so a cheque that stays uncleared and is later cancelled never counts, and past
+      // periods never change. Purchases always show the original GRN amounts on their own dates; purchase
+      // returns are a separate column on the return date (so a March return never changes January).
       // Uncleared = cheques issued (entered) by the period end and not cleared or cancelled by then, including post-dated
       // cheques whose cheque date falls after the period (for information).
       const rows = await query(
         `SELECT e.name, e.is_active,
-           e.opening_balance
-             + COALESCE((SELECT SUM(amount) FROM purchases p WHERE p.entity_id = e.id AND p.purchase_date < $1), 0)
-             - COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.entity_id = e.id AND t.transaction_type = 'DEBIT' AND t.cleared_date < $1), 0) AS opening,
+           ${OPENING_BALANCE} AS opening,
            COALESCE((SELECT SUM(amount) FROM purchases p WHERE p.entity_id = e.id AND p.purchase_date BETWEEN $1 AND $2), 0) AS purchases,
-           COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.entity_id = e.id AND t.transaction_type = 'DEBIT' AND t.cleared_date BETWEEN $1 AND $2), 0) AS payments,
+           ${RETURNS_IN_PERIOD} AS returns,
+           COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.entity_id = e.id AND t.transaction_type = 'DEBIT' AND t.cleared_date BETWEEN $1 AND $2), 0) AS cheque_payments,
+           ${CASH_IN_PERIOD} AS cash_payments,
            COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.entity_id = e.id AND t.transaction_type = 'DEBIT' AND t.entry_date <= $2
                        AND (t.cleared_date IS NULL OR t.cleared_date > $2) AND (t.cancelled_date IS NULL OR t.cancelled_date > $2)), 0) AS uncleared
          FROM entities e WHERE e.type = 'VENDOR' ${entityCond}
@@ -608,13 +637,20 @@ export const REPORTS: ReportDefinition[] = [
         params
       );
       const data = rows
-        .map((r) => ({ name: r.name + (r.is_active ? '' : ' (inactive)'), opening: num(r.opening), purchases: num(r.purchases), payments: num(r.payments), uncleared: num(r.uncleared) }))
-        .map((r) => ({ ...r, outstanding: r.opening + r.purchases - r.payments }))
-        .filter((r) => r.opening || r.purchases || r.payments || r.uncleared);
+        .map((r) => ({
+          name: r.name + (r.is_active ? '' : ' (inactive)'), opening: num(r.opening), purchases: num(r.purchases), returns: num(r.returns),
+          cheque_payments: num(r.cheque_payments), cash_payments: num(r.cash_payments), uncleared: num(r.uncleared),
+        }))
+        .map((r) => ({ ...r, payments: r.cheque_payments + r.cash_payments }))
+        .map((r) => ({ ...r, outstanding: r.opening + r.purchases - r.returns - r.payments }))
+        .filter((r) => r.opening || r.purchases || r.returns || r.payments || r.uncleared);
       const t = {
-        opening: sum(data, (r) => r.opening), purchases: sum(data, (r) => r.purchases), payments: sum(data, (r) => r.payments),
+        opening: sum(data, (r) => r.opening), purchases: sum(data, (r) => r.purchases), returns: sum(data, (r) => r.returns),
+        cheque_payments: sum(data, (r) => r.cheque_payments), cash_payments: sum(data, (r) => r.cash_payments), payments: sum(data, (r) => r.payments),
         outstanding: sum(data, (r) => r.outstanding), uncleared: sum(data, (r) => r.uncleared),
       };
+      const hasReturns = t.returns !== 0;
+      const hasCash = t.cash_payments !== 0;
       const periodLabel = byDate ? `${formatDate(start)} – ${formatDate(end)}` : period === 'month' ? monthLabel(startMonth) : `${monthLabel(startMonth, 'short')} – ${monthLabel(endMonth, 'short')}`;
       return {
         title: this.title,
@@ -622,7 +658,8 @@ export const REPORTS: ReportDefinition[] = [
         summary: [
           { label: 'Opening balance', value: formatAmount(t.opening) },
           { label: 'Purchases', value: formatAmount(t.purchases) },
-          { label: 'Payments made (cleared)', value: formatAmount(t.payments) },
+          ...(hasReturns ? [{ label: 'Purchase returns', value: formatAmount(t.returns) }] : []),
+          { label: hasCash ? 'Payments made (cleared + cash)' : 'Payments made (cleared)', value: formatAmount(t.payments) },
           { label: 'Outstanding balance', value: formatAmount(t.outstanding) },
         ],
         sections: [{
@@ -630,7 +667,11 @@ export const REPORTS: ReportDefinition[] = [
             { key: 'name', label: 'Creditor' },
             { key: 'opening', label: 'Opening Balance', type: 'money' },
             { key: 'purchases', label: 'Purchases', type: 'money' },
-            { key: 'payments', label: 'Payments Made (Cleared)', type: 'money' },
+            ...(hasReturns ? [{ key: 'returns', label: 'Purchase Returns', type: 'money' } as Column] : []),
+            ...(hasCash
+              ? [{ key: 'cheque_payments', label: 'Cheques Cleared', type: 'money' } as Column, { key: 'cash_payments', label: 'Cash Payments', type: 'money' } as Column]
+              : []),
+            { key: 'payments', label: hasCash ? 'Total Payments' : 'Payments Made (Cleared)', type: 'money' },
             { key: 'outstanding', label: 'Outstanding Balance', type: 'money' },
             { key: 'uncleared', label: 'Uncleared Cheques', type: 'money' },
           ],
@@ -710,7 +751,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'payables-summary',
     title: 'Creditor Payables Summary',
     group: 'Summary',
-    description: 'Each creditor with their outstanding balance at the end of the chosen month or date range (opening balance + purchases − cleared cheques), with a total.',
+    description: 'Each creditor with their outstanding balance at the end of the chosen month or date range (opening balance + purchases − purchase returns − cleared cheques − cash payments), with a total.',
     params: ['monthOrRange', 'entity'],
     entityType: 'VENDOR',
     defaults: () => ({ mode: 'month', month: currentMonthKey() }),
@@ -721,11 +762,11 @@ export const REPORTS: ReportDefinition[] = [
       const start = byDate ? (p.from && p.from <= end ? p.from : `${end.slice(0, 7)}-01`) : `${month}-01`;
       // Closing balance matches the Outstanding Balance column of Creditor Payables.
       const rows = await query(
-        `SELECT e.name, e.is_active, e.opening_balance
-             + COALESCE((SELECT SUM(amount) FROM purchases p WHERE p.entity_id = e.id AND p.purchase_date < $1), 0)
-             - COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.entity_id = e.id AND t.transaction_type = 'DEBIT' AND t.cleared_date < $1), 0) AS opening,
-           COALESCE((SELECT SUM(amount) FROM purchases p WHERE p.entity_id = e.id AND p.purchase_date BETWEEN $1 AND $2), 0) AS purchases,
-           COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.entity_id = e.id AND t.transaction_type = 'DEBIT' AND t.cleared_date BETWEEN $1 AND $2), 0) AS paid
+        `SELECT e.name, e.is_active, ${OPENING_BALANCE} AS opening,
+           COALESCE((SELECT SUM(amount) FROM purchases p WHERE p.entity_id = e.id AND p.purchase_date BETWEEN $1 AND $2), 0)
+             - ${RETURNS_IN_PERIOD} AS purchases,
+           COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.entity_id = e.id AND t.transaction_type = 'DEBIT' AND t.cleared_date BETWEEN $1 AND $2), 0)
+             + ${CASH_IN_PERIOD} AS paid
          FROM entities e WHERE e.type = 'VENDOR' ${p.entityIds?.length ? 'AND e.id = ANY($3::uuid[])' : ''}
          ORDER BY LOWER(e.name)`,
         p.entityIds?.length ? [start, end, p.entityIds] : [start, end]
@@ -767,7 +808,7 @@ export const REPORTS: ReportDefinition[] = [
     slug: 'creditor-payment-summary',
     title: 'Creditor Payment Summary',
     group: 'Summary',
-    description: 'Every GRN (purchase) dated in the chosen month or date range, with its invoice amount and the cheques issued against it (cheque number, date and the amount applied to that GRN). GRNs with no cheque yet are listed too.',
+    description: 'Every GRN (purchase) dated in the chosen month or date range, with its invoice amount, purchase returns, and the payments made against it: cheques (including replacement cheques issued after a cancellation) and cash payments. GRNs with no payment yet are listed too, followed by cash payments in the period that are not against a GRN.',
     params: ['monthOrRange', 'entity'],
     entityType: 'VENDOR',
     defaults: () => ({ mode: 'month', month: currentMonthKey() }),
@@ -775,19 +816,41 @@ export const REPORTS: ReportDefinition[] = [
       const { start, end, label } = summaryPeriod(p);
       const params: unknown[] = [start, end];
       const entityCond = p.entityIds?.length ? (params.push(p.entityIds), 'AND p.entity_id = ANY($3::uuid[])') : '';
-      const rows = await query(
-        `SELECT e.name, e.is_active, p.id AS purchase_id, p.grn_number, p.invoice_number, p.purchase_date::text AS purchase_date,
-                p.amount AS invoice_amount, t.cheque_number, t.cheque_date::text AS cheque_date, g.amount AS applied
-         FROM purchases p
-         JOIN entities e ON e.id = p.entity_id
-         LEFT JOIN cheque_grns g ON g.purchase_id = p.id
-         LEFT JOIN transactions t ON t.id = g.transaction_id AND t.status <> 'CANCELLED'
-         WHERE p.purchase_date BETWEEN $1::date AND $2::date ${entityCond}
-           AND (g.transaction_id IS NULL OR t.id IS NOT NULL)
-         ORDER BY LOWER(e.name), p.purchase_date, p.grn_number, t.cheque_date, t.cheque_number`,
-        params
-      );
-      // The invoice amount is shown once per GRN so the column total is the real invoiced value.
+      // Payment lines on a GRN: live cheques (a replacement when the GRN also has a cancelled cheque) and cash.
+      const [rows, unlinked] = await Promise.all([
+        query(
+          `WITH lines AS (
+             SELECT g.purchase_id, t.cheque_number AS ref, t.cheque_date AS pay_date, g.amount, 1 AS ord,
+                    CASE WHEN EXISTS (
+                      SELECT 1 FROM cheque_grns g2 JOIN transactions t2 ON t2.id = g2.transaction_id
+                      WHERE g2.purchase_id = g.purchase_id AND t2.status = 'CANCELLED'
+                    ) THEN 'Replacement cheque' ELSE 'Cheque' END AS method
+             FROM cheque_grns g JOIN transactions t ON t.id = g.transaction_id
+             WHERE t.status <> 'CANCELLED'
+             UNION ALL
+             SELECT cp.purchase_id, cp.reference, cp.payment_date, cp.amount, 2, 'Cash'
+             FROM cash_payments cp WHERE cp.purchase_id IS NOT NULL
+           )
+           SELECT e.name, e.is_active, p.id AS purchase_id, p.grn_number, p.invoice_number, p.purchase_date::text AS purchase_date,
+                  p.amount AS invoice_amount,
+                  COALESCE((SELECT SUM(r.amount) FROM purchase_returns r WHERE r.purchase_id = p.id), 0) AS returned,
+                  l.method, l.ref, l.pay_date::text AS pay_date, l.amount AS applied
+           FROM purchases p
+           JOIN entities e ON e.id = p.entity_id
+           LEFT JOIN lines l ON l.purchase_id = p.id
+           WHERE p.purchase_date BETWEEN $1::date AND $2::date ${entityCond}
+           ORDER BY LOWER(e.name), p.purchase_date, p.grn_number, l.pay_date, l.ord, l.ref`,
+          params
+        ),
+        query(
+          `SELECT e.name, e.is_active, cp.reference, cp.payment_date::text AS payment_date, cp.amount, cp.remarks
+           FROM cash_payments cp JOIN entities e ON e.id = cp.entity_id
+           WHERE cp.purchase_id IS NULL AND cp.payment_date BETWEEN $1::date AND $2::date ${entityCond.replace('p.entity_id', 'cp.entity_id')}
+           ORDER BY LOWER(e.name), cp.payment_date, cp.created_at`,
+          params
+        ),
+      ]);
+      // The invoice and returned amounts are shown once per GRN so the column totals are the real values.
       const seen = new Set<string>();
       const out: Row[] = rows.map((r) => {
         const first = !seen.has(r.purchase_id);
@@ -798,34 +861,128 @@ export const REPORTS: ReportDefinition[] = [
             grn_number: r.grn_number ?? '',
             invoice_number: r.invoice_number ?? '',
             invoice_amount: first ? num(r.invoice_amount) : null,
-            cheque_number: r.cheque_number ?? '',
-            cheque_date: r.cheque_date ?? '',
+            returned: first && num(r.returned) ? num(r.returned) : null,
+            method: r.method ?? '',
+            cheque_number: r.ref ?? '',
+            cheque_date: r.pay_date ?? '',
             applied: r.applied === null ? null : num(r.applied),
           },
         };
       });
-      const invoiced = rows.filter((r, i) => rows.findIndex((x) => x.purchase_id === r.purchase_id) === i).reduce((a, r) => a + num(r.invoice_amount), 0);
-      const paid = sum(rows, (r) => r.applied);
+      const firsts = rows.filter((r, i) => rows.findIndex((x) => x.purchase_id === r.purchase_id) === i);
+      const invoiced = firsts.reduce((a, r) => a + num(r.invoice_amount), 0);
+      const returned = firsts.reduce((a, r) => a + num(r.returned), 0);
+      const byCheque = sum(rows.filter((r) => r.method && r.method !== 'Cash'), (r) => r.applied);
+      const byCash = sum(rows.filter((r) => r.method === 'Cash'), (r) => r.applied);
+      const otherCash = sum(unlinked, (r) => r.amount);
+
+      const sections: Section[] = [{
+        title: unlinked.length ? 'Payments against GRNs' : undefined,
+        columns: [
+          C.creditor,
+          C.grn,
+          { key: 'invoice_number', label: 'Invoice No.' },
+          { key: 'invoice_amount', label: 'Invoice Amount (LKR)', type: 'money' },
+          { key: 'returned', label: 'Returned (LKR)', type: 'money' },
+          { key: 'method', label: 'Payment Method' },
+          { key: 'cheque_number', label: 'Cheque / Ref No.' },
+          { key: 'cheque_date', label: 'Payment Date', type: 'date' },
+          { key: 'applied', label: 'Amount Paid (LKR)', type: 'money' },
+        ],
+        rows: [...out, { kind: 'total', cells: { entity_name: 'Total', invoice_amount: invoiced, returned, applied: byCheque + byCash } }],
+        noSort: true,
+      }];
+      if (unlinked.length) {
+        sections.push({
+          title: 'Cash payments not against a GRN',
+          columns: [C.creditor, { key: 'payment_date', label: 'Payment Date', type: 'date' }, { key: 'reference', label: 'Reference' }, { key: 'remarks', label: 'Remarks' }, { key: 'amount', label: 'Amount Paid (LKR)', type: 'money' }],
+          rows: [
+            ...unlinked.map((r) => ({ cells: { entity_name: r.name + (r.is_active ? '' : ' (inactive)'), payment_date: r.payment_date, reference: r.reference ?? '', remarks: r.remarks ?? '', amount: num(r.amount) } })),
+            { kind: 'total' as const, cells: { entity_name: `Total — ${plural(unlinked.length, 'cash payment')}`, amount: otherCash } },
+          ],
+        });
+      }
       return {
         title: this.title,
         subtitle: [label, await entityNames(p.entityIds)].filter(Boolean).join(' · '),
         summary: [
           { label: 'GRNs', value: seen.size.toLocaleString() },
           { label: 'Invoice amount', value: formatAmount(invoiced) },
-          { label: 'Cheque amount', value: formatAmount(paid) },
+          ...(returned ? [{ label: 'Purchase returns', value: formatAmount(returned) }] : []),
+          { label: 'Cheque amount', value: formatAmount(byCheque) },
+          ...(byCash || otherCash ? [{ label: 'Cash payments', value: formatAmount(byCash + otherCash) }] : []),
+        ],
+        sections,
+      };
+    },
+  },
+  {
+    slug: 'purchase-return-summary',
+    title: 'Purchase Return Summary',
+    group: 'Summary',
+    description: 'Every purchase return recorded in the chosen month or date range, with the original GRN and purchase amount, the amount returned, the payable amount remaining on the GRN, and how the GRN was paid (cash / cheque).',
+    params: ['monthOrRange', 'entity'],
+    entityType: 'VENDOR',
+    defaults: () => ({ mode: 'month', month: currentMonthKey() }),
+    async build(p) {
+      const { start, end, label } = summaryPeriod(p);
+      const params: unknown[] = [start, end];
+      const entityCond = p.entityIds?.length ? (params.push(p.entityIds), 'AND p.entity_id = ANY($3::uuid[])') : '';
+      // Remaining payable = original amount − returns up to and including this one − payments (live cheques + cash).
+      const rows = await query(
+        `SELECT r.id, r.return_date::text AS return_date, e.name, e.is_active, p.grn_number, p.amount AS purchase_amount, r.amount, r.remarks,
+                p.amount
+                  - (SELECT SUM(r2.amount) FROM purchase_returns r2 WHERE r2.purchase_id = p.id AND (r2.return_date, r2.created_at) <= (r.return_date, r.created_at))
+                  - COALESCE((SELECT SUM(g.amount) FROM cheque_grns g JOIN transactions t ON t.id = g.transaction_id WHERE g.purchase_id = p.id AND t.status <> 'CANCELLED'), 0)
+                  - COALESCE((SELECT SUM(cp.amount) FROM cash_payments cp WHERE cp.purchase_id = p.id), 0) AS remaining,
+                EXISTS (SELECT 1 FROM cheque_grns g JOIN transactions t ON t.id = g.transaction_id WHERE g.purchase_id = p.id AND t.status <> 'CANCELLED') AS by_cheque,
+                EXISTS (SELECT 1 FROM cash_payments cp WHERE cp.purchase_id = p.id) AS by_cash,
+                t.cheque_number AS cancelled_cheque
+         FROM purchase_returns r
+         JOIN purchases p ON p.id = r.purchase_id
+         JOIN entities e ON e.id = p.entity_id
+         LEFT JOIN transactions t ON t.id = r.cancelled_transaction_id
+         WHERE r.return_date BETWEEN $1::date AND $2::date ${entityCond}
+         ORDER BY r.return_date, LOWER(e.name), p.grn_number, r.created_at`,
+        params
+      );
+      const method = (r: { by_cheque: boolean; by_cash: boolean }) =>
+        r.by_cheque && r.by_cash ? 'Cash / Cheque' : r.by_cheque ? 'Cheque' : r.by_cash ? 'Cash' : '—';
+      const returned = sum(rows, (r) => r.amount);
+      return {
+        title: this.title,
+        subtitle: [label, await entityNames(p.entityIds)].filter(Boolean).join(' · '),
+        summary: [
+          { label: 'Purchase returns', value: rows.length.toLocaleString() },
+          { label: 'Returned amount', value: formatAmount(returned) },
+          { label: 'Creditors', value: new Set(rows.map((r) => r.name)).size.toLocaleString() },
         ],
         sections: [{
           columns: [
+            { key: 'return_date', label: 'Return Date', type: 'date' },
             C.creditor,
-            C.grn,
-            { key: 'invoice_number', label: 'Invoice No.' },
-            { key: 'invoice_amount', label: 'Invoice Amount (LKR)', type: 'money' },
-            C.chequeNo,
-            C.chequeDate,
-            { key: 'applied', label: 'Cheque Amount (LKR)', type: 'money' },
+            { key: 'grn_number', label: 'Original GRN No.' },
+            { key: 'purchase_amount', label: 'Original Purchase (LKR)', type: 'money' },
+            { key: 'amount', label: 'Return Amount (LKR)', type: 'money' },
+            { key: 'remaining', label: 'Remaining Payable (LKR)', type: 'money' },
+            { key: 'remarks', label: 'Remarks' },
+            { key: 'method', label: 'Payment Method' },
           ],
-          rows: [...out, { kind: 'total', cells: { entity_name: 'Total', invoice_amount: invoiced, applied: paid } }],
-          noSort: true,
+          rows: [
+            ...rows.map((r) => ({
+              cells: {
+                return_date: r.return_date,
+                entity_name: r.name + (r.is_active ? '' : ' (inactive)'),
+                grn_number: r.grn_number ?? '',
+                purchase_amount: num(r.purchase_amount),
+                amount: num(r.amount),
+                remaining: num(r.remaining),
+                remarks: [r.remarks, r.cancelled_cheque ? `Cheque ${r.cancelled_cheque} cancelled` : null].filter(Boolean).join(' · '),
+                method: method(r),
+              },
+            })),
+            { kind: 'total' as const, cells: { return_date: `Total — ${plural(rows.length, 'return')}`, amount: returned } },
+          ],
         }],
       };
     },

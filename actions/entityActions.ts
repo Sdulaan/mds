@@ -121,12 +121,13 @@ export async function deleteEntity(id: string): Promise<ActionResult> {
   try {
     const [counts] = await sql`
       SELECT (SELECT COUNT(*) FROM transactions WHERE entity_id = ${id})::int AS cheques,
-             (SELECT COUNT(*) FROM purchases WHERE entity_id = ${id})::int AS purchases
+             (SELECT COUNT(*) FROM purchases WHERE entity_id = ${id})::int
+               + (SELECT COUNT(*) FROM cash_payments WHERE entity_id = ${id})::int AS purchases
     `;
     if (counts.cheques > 0 || counts.purchases > 0) {
       return {
         success: false,
-        message: `Cannot delete: ${counts.cheques} cheque(s) and ${counts.purchases} purchase(s) are linked. Mark it inactive instead, or merge it into another record.`,
+        message: `Cannot delete: ${counts.cheques} cheque(s) and ${counts.purchases} purchase(s) / cash payment(s) are linked. Mark it inactive instead, or merge it into another record.`,
       };
     }
     const [row] = await sql`DELETE FROM entities WHERE id = ${id} RETURNING name, type`;
@@ -158,7 +159,8 @@ export async function mergeEntity(sourceId: string, targetId: string): Promise<A
 
     const [moved] = await sql`
       WITH c AS (UPDATE transactions SET entity_id = ${targetId}, updated_at = NOW(), updated_by = ${user.id} WHERE entity_id = ${sourceId} RETURNING 1),
-           p AS (UPDATE purchases SET entity_id = ${targetId}, updated_at = NOW(), updated_by = ${user.id} WHERE entity_id = ${sourceId} RETURNING 1)
+           p AS (UPDATE purchases SET entity_id = ${targetId}, updated_at = NOW(), updated_by = ${user.id} WHERE entity_id = ${sourceId} RETURNING 1),
+           cp AS (UPDATE cash_payments SET entity_id = ${targetId}, updated_at = NOW(), updated_by = ${user.id} WHERE entity_id = ${sourceId} RETURNING 1)
       SELECT (SELECT COUNT(*) FROM c)::int AS cheques, (SELECT COUNT(*) FROM p)::int AS purchases
     `;
     await sql`DELETE FROM entities WHERE id = ${sourceId}`;

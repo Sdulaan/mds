@@ -5,7 +5,7 @@ import type { CurrentUser } from '@/lib/auth';
 type Changes = Record<string, { from: unknown; to: unknown }>;
 
 interface AuditInput {
-  table: 'transactions' | 'entities' | 'purchases' | 'users' | 'system';
+  table: 'transactions' | 'entities' | 'purchases' | 'purchase_returns' | 'cash_payments' | 'users' | 'system';
   recordId?: string | null;
   action: string;
   summary: string;

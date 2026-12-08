@@ -2,7 +2,7 @@ import 'server-only';
 import { query } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
 import { naturalOrder, sqlOrder } from '@/lib/sort';
-import type { ChequeFilters, TransactionType, TransactionWithEntity } from '@/types';
+import type { ChequeFilters, ChequeStatus, TransactionType, TransactionWithEntity } from '@/types';
 
 // Read-only data access. Deliberately NOT server actions ('use server'), so these
 // can't be invoked directly from the browser. Each one checks the session.
@@ -23,6 +23,23 @@ export const CHEQUE_JOINS = `
   LEFT JOIN users uu ON uu.id = t.updated_by
 `;
 
+/**
+ * The date a customer cheque counts as credited in reports. Normally the bank's credited date, but a
+ * cheque deposited in one month and credited in a later one (a month-end holiday delaying the bank)
+ * counts as credited on the last day of the month it was deposited in. `null` while not credited.
+ */
+export const creditedOn = (a = 't') =>
+  `(CASE WHEN ${a}.cleared_date IS NOT NULL AND ${a}.deposited_date IS NOT NULL AND ${a}.deposited_date < date_trunc('month', ${a}.cleared_date)
+     THEN (date_trunc('month', ${a}.deposited_date) + INTERVAL '1 month' - INTERVAL '1 day')::date ELSE ${a}.cleared_date END)`;
+
+const STATUS_DATE_COLUMN: Partial<Record<ChequeStatus, string>> = {
+  DEPOSITED: 't.deposited_date',
+  CREDITED: creditedOn('t'),
+  RETURNED: 't.returned_date',
+  CLEARED: 't.cleared_date',
+  CANCELLED: 't.cancelled_date',
+};
+
 /** Builds a parameterised WHERE clause for register/report filters. */
 export function chequeWhere(filters: ChequeFilters, params: unknown[]): string {
   const add = (value: unknown) => {
@@ -34,12 +51,14 @@ export function chequeWhere(filters: ChequeFilters, params: unknown[]): string {
   if (filters.status && filters.status !== 'ALL') conditions.push(`t.status = ${add(filters.status)}`);
   if (filters.entityIds?.length) conditions.push(`t.entity_id = ANY(${add(filters.entityIds)}::uuid[])`);
   if (filters.bank) conditions.push(`t.bank_name ILIKE ${add(filters.bank)}`);
+  // With a status chosen, the dates filter on when the cheque reached it (see STATUS_DATE_LABEL).
+  const dateCol = filters.status && filters.status !== 'ALL' ? (STATUS_DATE_COLUMN[filters.status] ?? 't.cheque_date') : 't.cheque_date';
   if (filters.month) {
     const p = add(`${filters.month}-01`);
-    conditions.push(`t.cheque_date >= ${p}::date AND t.cheque_date < (${p}::date + INTERVAL '1 month')`);
+    conditions.push(`${dateCol} >= ${p}::date AND ${dateCol} < (${p}::date + INTERVAL '1 month')`);
   }
-  if (filters.from) conditions.push(`t.cheque_date >= ${add(filters.from)}::date`);
-  if (filters.to) conditions.push(`t.cheque_date <= ${add(filters.to)}::date`);
+  if (filters.from) conditions.push(`${dateCol} >= ${add(filters.from)}::date`);
+  if (filters.to) conditions.push(`${dateCol} <= ${add(filters.to)}::date`);
   if (filters.q) {
     const like = add(`%${filters.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
     const ors = [`e.name ILIKE ${like}`, `t.cheque_number ILIKE ${like}`, `t.grn_number ILIKE ${like}`, `t.bank_name ILIKE ${like}`];

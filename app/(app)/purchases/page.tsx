@@ -108,7 +108,7 @@ export default async function PurchasesPage({ searchParams }: PageProps<'/purcha
                     <td className={`${td} font-mono text-xs text-muted`}>{p.invoice_number || '—'}</td>
                     <td className={`${td} whitespace-nowrap text-right font-medium tabular-nums text-fg`}>{formatNumber(p.amount)}</td>
                     <td className={`${td} whitespace-nowrap text-right tabular-nums`}>
-                      <GrnBalance amount={Number(p.amount)} paid={p.paid} />
+                      <GrnBalance amount={Number(p.amount)} paid={p.paid} returned={p.returned} />
                     </td>
                     <td className={`${td} max-w-64 truncate text-muted`}>{p.remarks || ''}</td>
                   </tr>

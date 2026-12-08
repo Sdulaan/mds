@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Loader2, Search, X } from 'lucide-react';
 import DateInput from '@/components/DateInput';
 import MultiSelect from '@/components/MultiSelect';
-import { filtersToQuery } from '@/lib/filters';
+import { dateFilterLabel, filtersToQuery } from '@/lib/filters';
 import { btnSecondary, cn, input } from '@/lib/ui';
 import { STATUSES_FOR, STATUS_LABEL, type ChequeFilters, type TransactionType } from '@/types';
 
@@ -42,6 +42,8 @@ export default function ChequeFilterBar({ type, filters, entities, banks, months
 
   const select = cn(input, 'w-auto min-w-0 cursor-pointer py-2');
   const labelClass = 'mb-1 block text-xs font-medium text-muted';
+  const byStatusDate = dateFilterLabel(filters.status) !== 'Cheque date';
+  const dateHint = byStatusDate ? ` (${dateFilterLabel(filters.status).toLowerCase()})` : '';
   const hasFilters = Boolean(filters.q || (filters.status && filters.status !== 'ALL') || filters.entityIds?.length || filters.month || filters.from || filters.to || filters.bank);
 
   return (
@@ -79,7 +81,7 @@ export default function ChequeFilterBar({ type, filters, entities, banks, months
           </div>
         </div>
         <div>
-          <label htmlFor="f-month" className={labelClass}>Month</label>
+          <label htmlFor="f-month" className={labelClass}>Month{dateHint}</label>
           <select id="f-month" value={filters.month ?? ''} onChange={(e) => apply({ month: e.target.value || undefined })} className={select}>
             <option value="">All months</option>
             {months.map((m) => (
@@ -88,11 +90,11 @@ export default function ChequeFilterBar({ type, filters, entities, banks, months
           </select>
         </div>
         <div>
-          <label htmlFor="f-from" className={labelClass}>From</label>
+          <label htmlFor="f-from" className={labelClass}>From{dateHint}</label>
           <div className="w-40"><FilterDate id="f-from" value={filters.from} onChange={(from) => apply({ from })} /></div>
         </div>
         <div>
-          <label htmlFor="f-to" className={labelClass}>To</label>
+          <label htmlFor="f-to" className={labelClass}>To{dateHint}</label>
           <div className="w-40"><FilterDate id="f-to" value={filters.to} onChange={(to) => apply({ to })} /></div>
         </div>
         {banks.length > 0 && (
